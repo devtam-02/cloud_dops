@@ -28,6 +28,7 @@ volumes:
   kafka-data:
   mongodb-data:
   elasticsearch-data:
+  redisinsight-data:
 
 services:
 
@@ -55,7 +56,7 @@ services:
 
   # ------------------------------------------------------------------ Redis
   redis:
-    image: redis:7.2-alpine
+    image: redis:8-alpine
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?thiếu trong .env}"]
     ports:
@@ -70,6 +71,25 @@ services:
       timeout: 5s
       retries: 20
       start_period: 10s
+
+  redisinsight:
+    image: redis/redisinsight:latest
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    ports:
+      - "${REDISINSIGHT_BIND:-0.0.0.0}:${REDISINSIGHT_PORT:-5540}:5540"
+    environment:
+      # Tự tạo sẵn kết nối tới Redis trong cùng network
+      RI_REDIS_HOST: redis
+      RI_REDIS_PORT: "6379"            # port bên trong network, KHÔNG phải REDIS_PORT trên host
+      RI_REDIS_ALIAS: promotion-redis
+      RI_REDIS_PASSWORD: ${REDIS_PASSWORD:?thiếu trong .env}
+    volumes:
+      - redisinsight-data:/data
+    networks:
+      - promix-local
 
   # ------------------------------------------------- Kafka nội bộ (PLAINTEXT)
   # KHÔNG phải cụm Kerberos. Cụm Kerberos nằm ở ../krb-experiment.
