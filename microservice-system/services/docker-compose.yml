@@ -1,0 +1,109 @@
+# ==========================================================================
+#  Application services: api-gateway + auth-service
+#
+#  Images are built from the source of the microservice repository
+#  (MICROSERVICE_SRC, by default next to cloud_dops).
+#
+#  Start the infrastructure first, in this order:
+#    ../infrastructure/keycloak   PostgreSQL + Keycloak, creates the network
+#    ../infrastructure/kafka
+#    ../infrastructure/elk        optional, for traces
+#
+#  Run:  docker compose up -d --build
+# ==========================================================================
+
+name: microservice-services
+
+networks:
+  microservice-local:
+    external: true
+    name: microservice-local
+
+services:
+
+  # ---------------------------------------------------------- auth-service
+  auth-service:
+    image: ${AUTH_SERVICE_IMAGE:-microservice/auth-service:local}
+    build:
+      context: .
+      additional_contexts:
+        src: ${MICROSERVICE_SRC:-../../../microservice}
+      args:
+        MODULE: authenticate
+    restart: unless-stopped
+    environment:
+      # Environment variables win over every configuration file in the jar
+      SPRING_DATASOURCE_URL: jdbc:postgresql://${DB_HOST:-postgres}:${DB_PORT:-5432}/${DB_NAME:-microservice_db}?TimeZone=Asia/Ho_Chi_Minh
+      DB_USERNAME: ${DB_USERNAME:?thiếu trong .env}
+      DB_PASSWORD: ${DB_PASSWORD:?thiếu trong .env}
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
+
+      # The issuer must be the text found in the tokens, the public URL of
+      # Keycloak. The keys are read inside the network, so the self-signed
+      # certificate of that URL does not matter here.
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUERURI: ${KEYCLOAK_HOSTNAME_URL:?thiếu trong .env}/realms/${KEYCLOAK_REALM:-microservice}
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWKSETURI: ${KEYCLOAK_INTERNAL_URL:-http://keycloak:8080}/realms/${KEYCLOAK_REALM:-microservice}/protocol/openid-connect/certs
+      KEYCLOAK_SERVER_URL: ${KEYCLOAK_INTERNAL_URL:-http://keycloak:8080}
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM:-microservice}
+      KEYCLOAK_ADMIN_REALM: master
+      KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID:-auth-service}
+      KEYCLOAK_CLIENT_SECRET: ${KEYCLOAK_CLIENT_SECRET:-}
+      KEYCLOAK_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USERNAME:-}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-}
+      # application-auth.yml reuses KEYCLOAK_CLIENT_ID for the admin client
+      KEYCLOAK_ADMIN_CLIENTID: admin-cli
+
+      # Empty = no mail. Never fall back to the account written in the code.
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+
+      # Empty endpoint = no traces are sent
+      MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT: ${OTLP_TRACES_ENDPOINT:-}
+      MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_HEADERS_AUTHORIZATION: Bearer ${APM_SECRET_TOKEN:-}
+      TRACING_SAMPLING_PROBABILITY: ${TRACING_SAMPLING_PROBABILITY:-1.0}
+
+      JAVA_TOOL_OPTIONS: ${AUTH_SERVICE_JAVA_OPTS:--Xms256m -Xmx512m}
+      TZ: ${TZ:-Asia/Ho_Chi_Minh}
+    ports:
+      # Clients go through the gateway; this port is for debugging
+      - "${AUTH_SERVICE_BIND:-127.0.0.1}:${AUTH_SERVICE_PORT:-7000}:7000"
+    networks:
+      - microservice-local
+    healthcheck:
+      # Readiness, not /actuator/health: the latter is DOWN when mail is not set up
+      test: ["CMD-SHELL", "wget -qO /dev/null http://localhost:7000/actuator/health/readiness"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 90s
+
+  # ----------------------------------------------------------- api-gateway
+  api-gateway:
+    image: ${API_GATEWAY_IMAGE:-microservice/api-gateway:local}
+    build:
+      context: .
+      additional_contexts:
+        src: ${MICROSERVICE_SRC:-../../../microservice}
+      args:
+        MODULE: apiGateway
+    restart: unless-stopped
+    depends_on:
+      auth-service:
+        condition: service_healthy
+    environment:
+      AUTH_SERVICE_URI: http://auth-service:7000
+      # Also an allowed CORS origin
+      GATEWAY_URL: ${GATEWAY_URL:-http://localhost:8080}
+      JWT_SECRET: ${JWT_SECRET:?thiếu trong .env}
+      JAVA_TOOL_OPTIONS: ${API_GATEWAY_JAVA_OPTS:--Xms128m -Xmx256m}
+      TZ: ${TZ:-Asia/Ho_Chi_Minh}
+    ports:
+      - "${GATEWAY_BIND:-0.0.0.0}:${GATEWAY_PORT:-8080}:8080"
+    networks:
+      - microservice-local
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO /dev/null http://localhost:8080/actuator/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
