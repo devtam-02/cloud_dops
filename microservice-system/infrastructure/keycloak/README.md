@@ -1,7 +1,7 @@
 # microservice-system / infrastructure / keycloak
 
 Hai stack tách riêng thành hai file compose, nối nhau qua network `microservice-local`.
-Network này do file postgres tạo và được `../elk` dùng lại.
+Network này do file postgres tạo và được `../kafka`, `../elk`, `../../services` dùng lại.
 
 | File | Service | Cổng host |
 |---|---|---|
@@ -48,11 +48,29 @@ Admin console: `http://<IP-máy-chủ>:8180`
 superuser `postgres`. Keycloak tự chạy migration schema nên chỉ cần toàn quyền trên database
 của chính nó.
 
-Script chạy đúng **một lần**, lúc volume `postgres-data` còn rỗng — đó là cơ chế của image
+### Database của các service
+
+`initdb/02-app-db.sh` tạo thêm database và user cho các service ứng dụng theo `APP_DB_NAME`,
+`APP_DB_USER`, `APP_DB_PASSWORD`. Để trống user hoặc mật khẩu thì bỏ qua.
+
+Volume đã có dữ liệu từ trước thì script không tự chạy. Thêm ba biến `APP_DB_*` vào `.env` rồi chạy
+tay, không mất dữ liệu cũ:
+
+```bash
+docker compose -f docker-compose.postgres.yml up -d
+docker compose -f docker-compose.postgres.yml exec postgres \
+  bash /docker-entrypoint-initdb.d/02-app-db.sh
+```
+
+Git Bash trên Windows tự đổi đường dẫn trong lệnh thứ hai: thêm `MSYS_NO_PATHCONV=1` vào trước.
+
+### Script chỉ chạy một lần
+
+Các script trong `initdb` chạy đúng **một lần**, lúc volume `postgres-data` còn rỗng — đó là cơ chế của image
 postgres. Đổi `KEYCLOAK_DB_*` trong `.env` sau khi đã chạy thì script **không** chạy lại; muốn
 làm lại phải `docker compose -f docker-compose.postgres.yml down -v` (xoá sạch dữ liệu).
 
-Có một dòng dễ bị bỏ sót trong script:
+Có hai dòng dễ bị bỏ sót trong script:
 
 ```sql
 GRANT ALL ON SCHEMA public TO "keycloak";
