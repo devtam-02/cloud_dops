@@ -1,0 +1,16 @@
+# Receives OTLP traces from the services and writes them to Elasticsearch.
+# ${...} is filled from the environment of the container.
+apm-server:
+  host: "0.0.0.0:8200"
+  auth:
+    # Clients send the header  Authorization: Bearer <token>
+    secret_token: "${APM_SECRET_TOKEN}"
+  # The index templates come from Elasticsearch itself (its apm-data plugin), not
+  # from the Fleet integration. Without this line APM Server waits for it forever.
+  data_streams:
+    wait_for_integration: false
+
+output.elasticsearch:
+  hosts: ["${ELASTIC_HOSTS}"]
+  username: "apm_writer"
+  password: "${APM_WRITER_PASSWORD}"

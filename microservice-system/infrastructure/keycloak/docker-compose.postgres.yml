@@ -31,6 +31,11 @@ services:
       KEYCLOAK_DB_NAME: ${KEYCLOAK_DB_NAME:-keycloak}
       KEYCLOAK_DB_USER: ${KEYCLOAK_DB_USER:?thiếu trong .env}
       KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?thiếu trong .env}
+      # Database of the application services. Optional, so that an .env written
+      # before these variables existed keeps working.
+      APP_DB_NAME: ${APP_DB_NAME:-microservice_db}
+      APP_DB_USER: ${APP_DB_USER:-}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-}
     ports:
       # Bind 0.0.0.0 để truy cập được từ máy khác; đổi thành 127.0.0.1:5432
       # trong .env nếu chỉ muốn mở nội bộ.

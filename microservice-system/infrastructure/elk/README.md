@@ -1,10 +1,11 @@
-# ELK — Elasticsearch + Logstash + Kibana
+# ELK — Elasticsearch + Logstash + Kibana + APM Server
 
 | Thành phần | Cổng host | Ghi chú |
 |---|---|---|
 | Elasticsearch 8.15.2 | 9200 | bảo mật BẬT, user `elastic` |
 | Kibana | 5601 | đăng nhập bằng `elastic` |
 | Logstash | 5044 (Beats), 5000 (TCP JSON), 9600 (API) | |
+| APM Server | 8200 | nhận trace OTLP/HTTP, cần `APM_SECRET_TOKEN` |
 
 Tất cả bind `0.0.0.0` nên gọi được từ máy khác trong mạng.
 
@@ -14,7 +15,7 @@ Tất cả bind `0.0.0.0` nên gọi được từ máy khác trong mạng.
 cp .env.example .env
 # Sinh khoá mã hoá cho Kibana:
 sed -i "s|^KIBANA_ENCRYPTION_KEY=.*|KIBANA_ENCRYPTION_KEY=$(openssl rand -hex 32)|" .env
-# Đổi ELASTIC_PASSWORD và KIBANA_SYSTEM_PASSWORD trong .env
+# Đổi ELASTIC_PASSWORD, KIBANA_SYSTEM_PASSWORD, APM_WRITER_PASSWORD, APM_SECRET_TOKEN trong .env
 
 docker compose up -d
 docker compose logs -f elasticsearch
@@ -27,11 +28,15 @@ tạo trước:
 docker network create microservice-local
 ```
 
+**Nâng từ bản chưa có APM Server:** thêm bốn biến `APM_*` của `.env.example` vào `.env` rồi
+`docker compose up -d`.
+
 Kibana: `http://<IP-máy-chủ>:5601`, user `elastic`, mật khẩu là `ELASTIC_PASSWORD`.
 
 ## `es-setup` làm gì
 
-Container chạy một lần rồi thoát, đặt mật khẩu cho user hệ thống `kibana_system`.
+Container chạy một lần rồi thoát, đặt mật khẩu cho user hệ thống `kibana_system` và tạo user
+`apm_writer` cho APM Server (chỉ ghi được vào data stream của APM, không phải superuser).
 
 Từ Elasticsearch 8.x, Kibana **không được** kết nối bằng user `elastic` (superuser) — Elastic
 chặn. Phải dùng `kibana_system`, mà mật khẩu user này **không** đặt được bằng biến môi trường
@@ -63,6 +68,23 @@ curl -s -u elastic:'<mật khẩu>' "http://<IP>:9200/logs-*/_search?size=1&pret
 
 Pipeline nằm ở `logstash/pipeline/logstash.conf`, sửa xong chỉ cần
 `docker compose restart logstash`. Index mặc định là `logs-%{+YYYY.MM.dd}`.
+
+## Gửi trace vào
+
+APM Server nhận OpenTelemetry qua HTTP ở `/v1/traces`. Service dùng thư viện `coreMVCServer` chỉ
+cần đặt biến môi trường:
+
+```
+MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT=http://apm-server:8200/v1/traces
+MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_HEADERS_AUTHORIZATION=Bearer <APM_SECRET_TOKEN>
+```
+
+`../../services` đã khai sẵn hai biến này. Service chạy ngoài Docker thì dùng `<IP-máy-chủ>:8200`.
+Xem trong Kibana: Observability → APM. Kiểm tra trace đã vào chưa:
+
+```bash
+curl -s -u elastic:'<mật khẩu>' "http://<IP>:9200/traces-apm*/_count?pretty"
+```
 
 ## Yêu cầu của máy chủ
 
@@ -96,11 +118,14 @@ Chạy đồng thời thì đổi `ELASTIC_PORT` trong `.env`.
 3. Đổi `ELASTIC_BIND` thành `127.0.0.1` nếu không cần truy cập ES từ máy khác; Kibana vẫn
    gọi được vì nó đi qua network nội bộ của Docker.
 4. Đặt ILM policy để log cũ tự xoá, nếu không index sẽ phình tới khi đầy đĩa.
+5. Trace và `APM_SECRET_TOKEN` cũng đi qua HTTP ở dạng rõ. Mọi service đều ở trong Docker thì đổi
+   `APM_BIND` thành `127.0.0.1`.
 
-## Chưa kiểm chứng
+## Đã kiểm chứng
 
-Stack này **chưa chạy thử được** trên máy dựng nó: ổ đĩa hệ thống đầy 100% nên Elasticsearch
-dừng ở `No space left on device`. Cấu hình compose đã `docker compose config` hợp lệ và các
-lựa chọn (bảo mật bật, `es-setup` cho `kibana_system`, healthcheck) đều theo tài liệu chính
-thức của Elastic 8.x, nhưng chưa có bằng chứng chạy thật. Dọn đĩa xong nên chạy lại và đối
-chiếu mục "Thử nhanh" ở trên.
+Chạy thử với Docker Desktop trên Windows:
+
+- cả bốn service lên `healthy`, `es-setup` thoát mã 0 và chạy lại nhiều lần được;
+- một dòng JSON gửi vào cổng 5000 nằm trong `logs-<ngày>`;
+- trace của `auth-service` nằm trong data stream `traces-apm-default`;
+- APM Server trả 401 khi thiếu token hoặc sai token.
